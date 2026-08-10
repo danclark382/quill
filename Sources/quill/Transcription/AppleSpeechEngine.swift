@@ -41,7 +41,6 @@ actor AppleSpeechEngine: TranscriptionEngine {
     func prepare() async throws {
         guard #available(macOS 26.0, *) else { throw EngineError.unsupportedOS }
         let locale = try await Self.resolveLocale()
-        localeID.withLock { $0 = locale.identifier(.bcp47) }
         // Assets install system-wide; the transcriber instance only tells
         // AssetInventory what to fetch.
         let transcriber = SpeechTranscriber(
@@ -53,6 +52,11 @@ actor AppleSpeechEngine: TranscriptionEngine {
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await request.downloadAndInstall()
         }
+        // Only mark the engine prepared once assets are confirmed installed
+        // (or none were needed) — an earlier write here would let a failed
+        // downloadAndInstall() still leave transcribe() thinking prepare()
+        // succeeded.
+        localeID.withLock { $0 = locale.identifier(.bcp47) }
     }
 
     /// The system locale if SpeechTranscriber supports it, else en-US.
