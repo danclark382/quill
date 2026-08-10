@@ -1,6 +1,8 @@
 import AVFoundation
 import FluidAudio
 import Foundation
+import Speech
+import os
 
 enum CheckStatus {
     case ok
@@ -77,7 +79,7 @@ enum DoctorReport {
     }
 
     /// Never discover a missing model after an important meeting: report
-    /// whether the parakeet models are already in FluidAudio's cache.
+    /// whether the configured engine's models are already on disk.
     static func checkTranscription() -> Check {
         guard Config.transcriptionEnabled() else {
             return Check(
@@ -85,6 +87,9 @@ enum DoctorReport {
                 status: .warn("disabled in config"),
                 remediation: nil
             )
+        }
+        if Config.transcriptionEngine() == "apple" {
+            return checkAppleEngine()
         }
         let cache = AsrModels.defaultCacheDirectory(for: .v2)
         if AsrModels.modelsExist(at: cache, version: .v2) {
@@ -94,6 +99,48 @@ enum DoctorReport {
             name: "transcription",
             status: .warn("parakeet models not downloaded (~600 MB)"),
             remediation: "downloads automatically on first transcription — record a short test session while online"
+        )
+    }
+
+    /// Warn (not fail) when the apple engine can't run here: a hard fail
+    /// would abort `quill run`'s startup checks even though the parakeet
+    /// fallback still produces transcripts.
+    private static func checkAppleEngine() -> Check {
+        guard #available(macOS 26.0, *) else {
+            return Check(
+                name: "transcription",
+                status: .warn("apple engine requires macOS 26 — parakeet fallback will be used"),
+                remediation: "upgrade to macOS 26, or set \"engine\": \"parakeet\""
+            )
+        }
+        // Speech's inventory APIs are async-only; doctor runs from sync
+        // ParsableCommand contexts, so block on a detached task. Fine for a
+        // CLI diagnostic.
+        let box = OSAllocatedUnfairLock<(locale: String, installed: Bool)?>(initialState: nil)
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            defer { done.signal() }
+            guard let locale = try? await AppleSpeechEngine.resolveLocale() else { return }
+            let installed = await SpeechTranscriber.installedLocales
+                .contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
+            box.withLock { $0 = (locale.identifier(.bcp47), installed) }
+        }
+        done.wait()
+
+        guard let result = box.withLock({ $0 }) else {
+            return Check(
+                name: "transcription",
+                status: .warn("SpeechTranscriber supports neither the system locale nor en-US — parakeet fallback will be used"),
+                remediation: "set \"engine\": \"parakeet\" in ~/.config/quill/config.json"
+            )
+        }
+        if result.installed {
+            return Check(name: "transcription", status: .ok, remediation: nil)
+        }
+        return Check(
+            name: "transcription",
+            status: .warn("apple speech assets (\(result.locale)) not installed"),
+            remediation: "assets download from Apple on first transcription — record a short test session first"
         )
     }
 
