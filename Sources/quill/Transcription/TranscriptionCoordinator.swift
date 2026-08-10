@@ -140,18 +140,42 @@ actor TranscriptionCoordinator {
         log(dir, "done — \(merged.count) segments")
     }
 
+    /// Build and prepare the configured engine; on failure, try the other
+    /// one before giving up — a blocked huggingface.co shouldn't cost the
+    /// user a transcript when the apple engine can still run (and apple on
+    /// macOS 15 falls back to parakeet the same way). transcript.json
+    /// provenance records whichever engine actually ran.
     private func preparedEngine() async throws -> TranscriptionEngine {
         if let engine { return engine }
         let configured = Config.transcriptionEngine()
-        if configured != "parakeet" {
-            FileHandle.standardError.write(Data(
-                "warning: unknown transcription engine \"\(configured)\" — using parakeet\n".utf8
-            ))
+        if configured != "parakeet" && configured != "apple" {
+            warn("unknown transcription engine \"\(configured)\" — using parakeet")
         }
-        let engine = ParakeetEngine()
-        try await engine.prepare()
-        self.engine = engine
-        return engine
+        let primary: TranscriptionEngine =
+            configured == "apple" ? AppleSpeechEngine() : ParakeetEngine()
+        do {
+            try await primary.prepare()
+            engine = primary
+            return primary
+        } catch let primaryError {
+            let fallback: TranscriptionEngine =
+                primary.name == "apple" ? ParakeetEngine() : AppleSpeechEngine()
+            warn("engine \(primary.name) failed to prepare (\(primaryError)) — trying \(fallback.name)")
+            do {
+                try await fallback.prepare()
+                engine = fallback
+                return fallback
+            } catch let fallbackError {
+                throw EnginePreparationError(
+                    primaryName: primary.name, primaryError: primaryError,
+                    fallbackName: fallback.name, fallbackError: fallbackError
+                )
+            }
+        }
+    }
+
+    private func warn(_ message: String) {
+        FileHandle.standardError.write(Data("warning: \(message)\n".utf8))
     }
 
     /// Fires the configured on_stop shell command with the session directory
@@ -183,6 +207,20 @@ actor TranscriptionCoordinator {
 
     private func publish(_ status: Status) {
         statusHandler?(status)
+    }
+}
+
+/// Both the configured engine and its fallback failed to prepare. Carries
+/// both causes so transcribe.log shows the whole story.
+private struct EnginePreparationError: Error, CustomStringConvertible {
+    let primaryName: String
+    let primaryError: Error
+    let fallbackName: String
+    let fallbackError: Error
+
+    var description: String {
+        "\(primaryName) failed: \(primaryError); "
+            + "\(fallbackName) fallback failed: \(fallbackError)"
     }
 }
 
