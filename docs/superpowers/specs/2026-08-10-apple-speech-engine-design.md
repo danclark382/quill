@@ -64,10 +64,12 @@ networks routinely allow.
 `checkTranscription()` becomes engine-aware:
 
 - engine `parakeet`: current FluidAudio cache check, unchanged.
-- engine `apple`: fail if not macOS 26; otherwise report whether the
-  speech assets for the chosen locale are installed, with remediation
-  "assets download from Apple on first transcription — record a short
-  test session first".
+- engine `apple`: warn if not macOS 26 ("apple engine requires macOS 26 —
+  parakeet fallback will be used"; a hard fail would abort `quill run`'s
+  startup checks even though the fallback works). On macOS 26, report
+  whether the speech assets for the chosen locale are installed, with
+  remediation "assets download from Apple on first transcription — record
+  a short test session first".
 
 ### 4. Docs
 
