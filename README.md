@@ -65,8 +65,13 @@ on next launch (the filesystem is the queue: a session with `meta.json` but no
 `transcript.json` is pending). Failures append to the session's
 `transcribe.log` and never block later jobs.
 
-The engine sits behind a small protocol; a Whisper engine (WhisperKit
-large-v3-turbo) is planned as the fallback / re-transcription option.
+A second engine, **Apple Speech** (`"engine": "apple"`, macOS 26+), uses
+the OS's on-device `SpeechTranscriber`. Its models download from Apple's
+servers instead of huggingface.co — the engine to pick on corporate
+networks that block Hugging Face. Quality is a step below Parakeet.
+Whichever engine is configured, if it fails to prepare (blocked network,
+too-old macOS), quill automatically tries the other one and records the
+engine that actually ran in `transcript.json`.
 
 ## Config
 
@@ -79,6 +84,10 @@ Optional, at `~/.config/quill/config.json`:
   "on_stop": "my-hook"
 }
 ```
+
+`engine` is `"parakeet"` (default, best quality, downloads from
+huggingface.co) or `"apple"` (macOS 26+, downloads from Apple — use when
+Hugging Face is blocked).
 
 - `recordings_dir` — where sessions land. Resolution order: `--out` flag >
   config > `~/Recordings`.
